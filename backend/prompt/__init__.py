@@ -1,6 +1,12 @@
 """Natural Language Understanding (Phase 2) package for FoleyAI."""
 
-from .llm_client import BaseLLMClient, GeminiLLMClient, LLMConfig, OpenAICompatibleLLMClient, create_llm_client
+from .llm_client import (
+    BaseLLMClient,
+    GroqLLMClient,
+    LLMConfig,
+    OpenAICompatibleLLMClient,
+    create_llm_client,
+)
 from .prompt_processor import process_prompt, process_prompt_model
 from .schemas import (
     EventCharacteristics,
@@ -19,7 +25,7 @@ from .schemas import (
 __all__ = [
     "BaseLLMClient",
     "EventCharacteristics",
-    "GeminiLLMClient",
+    "GroqLLMClient",
     "InputValidationError",
     "LLMConfig",
     "LLMConnectionError",

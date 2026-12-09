@@ -1,12 +1,14 @@
-"""Unit tests for Phase 2 prompt_processor using mocked LLM clients and responses."""
+"""Unit tests for Phase 2 prompt_processor and GroqLLMClient using mocked responses."""
 
 from __future__ import annotations
 
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, Type
 
+import httpx
 import pytest
 import requests
 from pydantic import BaseModel
@@ -18,7 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from backend.prompt.llm_client import (
     BaseLLMClient,
-    GeminiLLMClient,
+    GroqLLMClient,
     LLMConfig,
     OpenAICompatibleLLMClient,
     _parse_json_dict,
@@ -60,6 +62,17 @@ class MockLLMClient(BaseLLMClient):
         if self.error is not None:
             raise self.error
         return self.payload
+
+
+def _fake_groq_response(payload: Dict[str, Any], finish_reason: str = "stop") -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                finish_reason=finish_reason,
+                message=SimpleNamespace(content=json.dumps(payload)),
+            )
+        ]
+    )
 
 
 def _sample_forest_river_payload() -> Dict[str, Any]:
@@ -143,9 +156,173 @@ def test_process_prompt_valid_sequential_extraction() -> None:
     assert len(result["events"]) == 4
     assert result["events"][2]["material"] is None
     assert result["events"][0]["timestamp_source"] == "estimated"
-    # Verify JSON serializability
-    serialized = json.dumps(result)
-    assert "water splash" in serialized
+    assert "water splash" in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("description", "payload"),
+    [
+        (
+            "A person walks on gravel, opens a metal gate and starts running.",
+            {
+                "scene": "outdoor",
+                "environment": "gravel pathway with metal gate",
+                "total_duration": 8.0,
+                "events": [
+                    {
+                        "event_id": 1,
+                        "sound": "footsteps",
+                        "object": "shoes",
+                        "material": "rubber",
+                        "surface": "gravel",
+                        "action": "walking",
+                        "characteristics": ["crunchy", "steady", "rhythmic"],
+                        "start_time": 0.0,
+                        "end_time": 3.0,
+                        "timestamp_source": "estimated",
+                        "description": "Walking footsteps on loose gravel",
+                        "generation_prompt": "Close-up recording of a person walking steadily on loose gravel outdoors",
+                    },
+                    {
+                        "event_id": 2,
+                        "sound": "metal gate opening",
+                        "object": "metal gate",
+                        "material": "metal",
+                        "surface": "hinges and latch",
+                        "action": "unlatching and swinging open",
+                        "characteristics": ["metallic", "creaking", "clanking"],
+                        "start_time": 3.0,
+                        "end_time": 5.0,
+                        "timestamp_source": "estimated",
+                        "description": "Metal gate unlatching and creaking open",
+                        "generation_prompt": "Metallic latch click followed by an outdoor metal gate creaking open",
+                    },
+                    {
+                        "event_id": 3,
+                        "sound": "running footsteps",
+                        "object": "shoes",
+                        "material": "rubber",
+                        "surface": "gravel",
+                        "action": "running",
+                        "characteristics": ["fast", "crunchy", "energetic"],
+                        "start_time": 5.0,
+                        "end_time": 8.0,
+                        "timestamp_source": "estimated",
+                        "description": "Fast running footsteps on gravel after passing the gate",
+                        "generation_prompt": "Fast running footsteps crunching rapidly on an outdoor gravel path",
+                    },
+                ],
+            },
+        ),
+        (
+            "A glass falls from a table and breaks on the floor.",
+            {
+                "scene": "indoor",
+                "environment": "room with table and hard floor",
+                "total_duration": 4.5,
+                "events": [
+                    {
+                        "event_id": 1,
+                        "sound": "glass impact and shatter",
+                        "object": "drinking glass",
+                        "material": "glass",
+                        "surface": "hard floor",
+                        "action": "falling and shattering",
+                        "characteristics": ["sharp", "loud", "crisp"],
+                        "start_time": 0.5,
+                        "end_time": 2.0,
+                        "timestamp_source": "estimated",
+                        "description": "Glass hitting the hard floor and shattering",
+                        "generation_prompt": "Sharp loud sound of a drinking glass falling and shattering on a hard indoor floor",
+                    },
+                    {
+                        "event_id": 2,
+                        "sound": "glass shards scattering",
+                        "object": "glass shards",
+                        "material": "glass",
+                        "surface": "hard floor",
+                        "action": "scattering and settling",
+                        "characteristics": ["tinkling", "light", "fading"],
+                        "start_time": 1.8,
+                        "end_time": 4.0,
+                        "timestamp_source": "estimated",
+                        "description": "Small broken glass pieces skittering and settling on the floor",
+                        "generation_prompt": "Small broken glass fragments tinkling and scattering across a hard floor indoors",
+                    },
+                ],
+            },
+        ),
+        (
+            "Heavy rain falls on a metal roof while thunder rumbles.",
+            {
+                "scene": "outdoor",
+                "environment": "shelter with corrugated metal roof during storm",
+                "total_duration": 8.0,
+                "events": [
+                    {
+                        "event_id": 1,
+                        "sound": "heavy rain",
+                        "object": "raindrops",
+                        "material": "water",
+                        "surface": "metal roof",
+                        "action": "pouring continuously",
+                        "characteristics": ["heavy", "continuous", "metallic", "pattering"],
+                        "start_time": 0.0,
+                        "end_time": 8.0,
+                        "timestamp_source": "estimated",
+                        "description": "Heavy rain pattering continuously on a metal roof",
+                        "generation_prompt": "Continuous heavy rain falling and pattering loudly on a corrugated metal roof",
+                    },
+                    {
+                        "event_id": 2,
+                        "sound": "thunder",
+                        "object": "thundercloud",
+                        "material": None,
+                        "surface": None,
+                        "action": "rumbling",
+                        "characteristics": ["low-frequency", "deep", "rumbling"],
+                        "start_time": 2.0,
+                        "end_time": 6.5,
+                        "timestamp_source": "estimated",
+                        "description": "Deep thunder rumble overlapping the rain",
+                        "generation_prompt": "Deep low-frequency thunder rumbling during an outdoor rainstorm",
+                    },
+                ],
+            },
+        ),
+    ],
+)
+def test_groq_sdk_client_process_prompt_scenarios(
+    monkeypatch: pytest.MonkeyPatch,
+    description: str,
+    payload: Dict[str, Any],
+) -> None:
+    monkeypatch.setattr("backend.prompt.llm_client.load_environment_variables", lambda: None)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_mock_key")
+    monkeypatch.delenv("FOLEYAI_LLM_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+    captured_kwargs: list[dict[str, Any]] = []
+
+    class FakeGroq:
+        def __init__(self, **kwargs: Any) -> None:
+            self.init_kwargs = kwargs
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self._create),
+            )
+
+        def _create(self, **kwargs: Any) -> SimpleNamespace:
+            captured_kwargs.append(kwargs)
+            return _fake_groq_response(payload)
+
+    monkeypatch.setattr("groq.Groq", FakeGroq)
+
+    result = process_prompt(description)
+    assert result["scene"] == payload["scene"]
+    assert result["environment"] == payload["environment"]
+    assert len(result["events"]) == len(payload["events"])
+    assert captured_kwargs[0]["model"] == "llama-3.3-70b-versatile"
+    assert captured_kwargs[0]["response_format"] == {"type": "json_object"}
 
 
 def test_process_prompt_with_user_provided_total_duration() -> None:
@@ -195,6 +372,43 @@ def test_process_prompt_with_user_provided_total_duration() -> None:
     assert model_result.total_duration == 8.0
     assert model_result.events[1].start_time < model_result.events[0].end_time
     assert model_result.to_scene_info().environment == "metal-roofed shelter in heavy storm"
+
+
+def test_groq_config_defaults_and_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("backend.prompt.llm_client.load_environment_variables", lambda: None)
+    monkeypatch.delenv("FOLEYAI_LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("FOLEYAI_LLM_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+    cfg = LLMConfig.from_env()
+    assert cfg.provider == "groq"
+    assert cfg.model is None
+
+    monkeypatch.setenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    monkeypatch.setenv("GROQ_API_KEY", '"gsk_quoted_key"')
+    client = create_llm_client()
+    assert isinstance(client, GroqLLMClient)
+    assert client.model == "llama-3.1-8b-instant"
+    assert client._api_key == "gsk_quoted_key"
+
+
+def test_groq_response_structure_validation() -> None:
+    with pytest.raises(LLMResponseValidationError):
+        GroqLLMClient._extract_content_from_response(None)
+    with pytest.raises(LLMResponseValidationError):
+        GroqLLMClient._extract_content_from_response(SimpleNamespace(choices=[]))
+    with pytest.raises(LLMResponseValidationError):
+        GroqLLMClient._extract_content_from_response(
+            SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content="{"))]
+            )
+        )
+    with pytest.raises(LLMResponseValidationError):
+        GroqLLMClient._extract_content_from_response(
+            SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="   "))]
+            )
+        )
 
 
 @pytest.mark.parametrize("bad_description", ["", "   ", "ab"])
@@ -247,7 +461,6 @@ def test_out_of_order_events_rejected() -> None:
     payload = _sample_forest_river_payload()
     payload["events"][1]["start_time"] = 6.0
     payload["events"][1]["end_time"] = 7.0
-    # Event 3 starts at 5.0, before event 2's start_time 6.0
     with pytest.raises(LLMResponseValidationError):
         process_prompt("Test sequence", llm_client=MockLLMClient(payload=payload))
 
@@ -262,18 +475,63 @@ def test_malformed_json_rejected() -> None:
 
 def test_missing_api_keys_raise_explicit_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("backend.prompt.llm_client.load_environment_variables", lambda: None)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     with pytest.raises(MissingAPIKeyError):
-        GeminiLLMClient(config=LLMConfig(provider="gemini"))
+        GroqLLMClient(config=LLMConfig(provider="groq"))
 
     with pytest.raises(MissingAPIKeyError):
         OpenAICompatibleLLMClient(config=LLMConfig(provider="openai"))
 
 
-def test_rate_limit_and_connection_errors_handled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_groq_rate_limit_auth_and_connection_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from groq import APIConnectionError, AuthenticationError, RateLimitError
+
+    monkeypatch.setattr("backend.prompt.llm_client.load_environment_variables", lambda: None)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_dummy_key")
+
+    dummy_req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    dummy_resp_429 = httpx.Response(429, request=dummy_req)
+    dummy_resp_401 = httpx.Response(401, request=dummy_req)
+
+    def make_fake_groq(exc_to_raise: Exception):
+        class FakeGroq:
+            def __init__(self, **kwargs: Any) -> None:
+                self.chat = SimpleNamespace(
+                    completions=SimpleNamespace(create=self._create),
+                )
+
+            def _create(self, **kwargs: Any) -> Any:
+                raise exc_to_raise
+
+        return FakeGroq
+
+    cfg = LLMConfig(provider="groq", max_retries=1, retry_base_delay_s=0.0)
+
+    monkeypatch.setattr(
+        "groq.Groq",
+        make_fake_groq(RateLimitError("Rate limit exceeded", response=dummy_resp_429, body=None)),
+    )
+    with pytest.raises(LLMRateLimitError):
+        process_prompt("A glass breaking on a hard floor.", config=cfg)
+
+    monkeypatch.setattr(
+        "groq.Groq",
+        make_fake_groq(AuthenticationError("Invalid API key", response=dummy_resp_401, body=None)),
+    )
+    with pytest.raises(MissingAPIKeyError):
+        process_prompt("A glass breaking on a hard floor.", config=cfg)
+
+    monkeypatch.setattr(
+        "groq.Groq",
+        make_fake_groq(APIConnectionError(message="Connection failed", request=dummy_req)),
+    )
+    with pytest.raises(LLMConnectionError):
+        process_prompt("A glass breaking on a hard floor.", config=cfg)
+
+
+def test_openai_compatible_fallback_errors_handled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("backend.prompt.llm_client.load_environment_variables", lambda: None)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy-key")
     client = OpenAICompatibleLLMClient(
@@ -285,13 +543,6 @@ def test_rate_limit_and_connection_errors_handled(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(requests, "post", lambda *args, **kwargs: RateLimitResp())
     with pytest.raises(LLMRateLimitError):
-        process_prompt("A glass breaking on a hard floor.", llm_client=client)
-
-    def raise_conn_error(*args, **kwargs):
-        raise requests.ConnectionError("Network unreachable")
-
-    monkeypatch.setattr(requests, "post", raise_conn_error)
-    with pytest.raises(LLMConnectionError):
         process_prompt("A glass breaking on a hard floor.", llm_client=client)
 
 
