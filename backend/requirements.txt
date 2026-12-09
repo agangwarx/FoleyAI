@@ -1,5 +1,22 @@
-groq>=0.15.0
-pydantic>=2.7.0
-python-dotenv>=1.0.1
-requests>=2.31.0
-pytest>=8.0.0
+# API framework
+fastapi
+uvicorn
+python-multipart
+
+# Existing Phase 2 – Groq integration
+groq
+pydantic
+python-dotenv
+requests
+
+# Audio processing
+numpy
+scipy
+soundfile
+
+# AudioLDM 2 and GPU inference
+torch
+diffusers
+transformers
+accelerate
+safetensors
